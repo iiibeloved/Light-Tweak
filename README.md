@@ -24,7 +24,7 @@
 
 ## 下载与运行
 
-前往仓库的 **Releases** 页面下载最新版 `Light Tweak.exe`，双击即可运行，无需安装。
+前往仓库的 **Releases** 页面下载最新版 `LightTweak.exe`，双击即可运行，无需安装。下载后可任意重命名（例如 `Light Tweak.exe`）——GitHub 会把 asset 名中的空格规范化为点，因此发布文件采用无空格名称。
 
 | 项目 | 说明 |
 | --- | --- |
