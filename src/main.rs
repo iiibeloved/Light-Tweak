@@ -563,96 +563,82 @@ unsafe fn make_font(pt: i32, weight: i32, scale: f32) -> HFONT {
     CreateFontW(height, 0, 0, 0, weight, 0, 0, 0, 1, 4, 0, 5, 0, face.as_ptr())
 }
 
-/// 托盘图标单像素取样：深护眼绿底 + 发光环 + 左太阳右月牙，与 exe 图标同款。
-/// warm=true 时发光环转暖橙，用于区分护眼模式状态。
+/// 托盘图标单像素取样：一个明亮的圆形太阳，太阳里面一个绿色半月牙。
+///
+/// 按 16px 小尺寸设计：只用大色块、不画深色描边、不画细碎细节，
+/// 避免缩小后糊成「黑圆圈」。正常/护眼两态图案一致，仅太阳底色
+/// 由亮黄转暖橙，用于提示当前模式。
 fn tray_pixel(u: f32, v: f32, warm: bool) -> (u8, u8, u8, u8) {
-    let (cx, cy) = (0.5f32, 0.47f32);
-    let d = ((u - cx).powi(2) + (v - cy).powi(2)).sqrt();
-    if d > 0.47 {
+    let d = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt();
+    if d > 0.480 {
         return (0, 0, 0, 0);
     }
-    // 发光外环
-    if d > 0.435 {
-        return if warm { (251, 146, 60, 255) } else { (199, 237, 204, 255) };
-    }
-    let mix = |a: (u8, u8, u8), b: (u8, u8, u8), k: f32| -> (u8, u8, u8) {
-        (
-            (a.0 as f32 + (b.0 as f32 - a.0 as f32) * k) as u8,
-            (a.1 as f32 + (b.1 as f32 - a.1 as f32) * k) as u8,
-            (a.2 as f32 + (b.2 as f32 - a.2 as f32) * k) as u8,
-        )
+
+    // 太阳圆盘：明亮暖色渐变
+    let k = (u * 0.35 + v * 0.65).clamp(0.0, 1.0);
+    let (top, bottom) = if warm {
+        ((255u8, 188u8, 88u8), (238u8, 132u8, 38u8))
+    } else {
+        ((255u8, 216u8, 114u8), (247u8, 172u8, 54u8))
     };
-    let base = mix((28, 78, 63), (9, 34, 27), u * 0.35 + v * 0.65);
+    let blend = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * k) as u8 };
+    let mut col = (blend(top.0, bottom.0), blend(top.1, bottom.1), blend(top.2, bottom.2), 255u8);
 
-    // 太阳（左）：核心 + 八道光芒
-    let (sx, sy) = (0.36f32, 0.47f32);
-    let ds = ((u - sx).powi(2) + (v - sy).powi(2)).sqrt();
-    if ds <= 0.088 {
-        return (255, 214, 74, 255);
-    }
-    if 0.105 <= ds && ds <= 0.150 {
-        for k in 0..8 {
-            let a = k as f32 * std::f32::consts::PI / 4.0;
-            let (dx, dy) = (a.cos(), a.sin());
-            let along = (u - sx) * dx + (v - sy) * dy;
-            let perp = ((u - sx) * dy - (v - sy) * dx).abs();
-            if 0.0 <= along && along <= 0.150 && perp <= 0.013 {
-                return (255, 226, 120, 255);
-            }
-        }
+    // 外缘一圈略深的暖橙，勾出太阳轮廓（同色系，不用深色描边）
+    if d > 0.450 {
+        col = ((col.0 as f32 * 0.90) as u8, (col.1 as f32 * 0.88) as u8, (col.2 as f32 * 0.86) as u8, 255);
     }
 
-    // 月牙（右）：奶油圆盘减去偏移圆
-    let (mx, my) = (0.63f32, 0.47f32);
-    let d1 = ((u - mx).powi(2) + (v - my).powi(2)).sqrt();
-    let d2 = ((u - 0.690).powi(2) + (v - 0.425).powi(2)).sqrt();
-    if d1 <= 0.118 && d2 > 0.102 {
-        return (255, 250, 234, 255);
+    // 太阳内部的绿色半月牙：外圆减去右上方内圆，形成居中 C 形月牙
+    let outer = ((u - 0.480).powi(2) + (v - 0.500).powi(2)).sqrt();
+    let cut = ((u - 0.605).powi(2) + (v - 0.480).powi(2)).sqrt();
+    if outer <= 0.275 && cut > 0.245 {
+        col = (42, 158, 102, 255); // 护眼绿
     }
-
-    // 中央分隔线
-    if (u - 0.5).abs() <= 0.012 && d <= 0.42 {
-        return (199, 237, 204, 255);
-    }
-
-    // 左半区叠加一层暖橙，暗示"正常日光"
-    if u < 0.5 {
-        let k = ((0.435 - d) / 0.435).max(0.0) * 0.28;
-        let c = mix(base, (176, 96, 34), k);
-        return (c.0, c.1, c.2, 255);
-    }
-    (base.0, base.1, base.2, 255)
+    col
 }
 
 unsafe fn make_icon(warm: bool) -> HICON {
-    const N: usize = 32;
-    const SS: usize = 4; // 超采样抗锯齿
-    let mut color = vec![0u8; N * N * 4];
-    for y in 0..N {
-        for x in 0..N {
+    // 按系统实际托盘小图标尺寸生成，避免 Windows 把 32×32 缩小到 16×16 时糊成一团。
+    const SM_CXSMICON: i32 = 49;
+    let n = GetSystemMetrics(SM_CXSMICON).clamp(16, 32) as usize;
+    const SS: usize = 8; // 小尺寸图标用更高倍超采样
+    let mut color = vec![0u8; n * n * 4];
+    for y in 0..n {
+        for x in 0..n {
+            // 预乘 alpha 累加：透明样本(0,0,0,0)不能参与 RGB 平均，
+            // 否则圆形边缘会被黑色污染，看起来像一圈黑边。
             let mut acc = [0f32; 4];
             for sy in 0..SS {
                 for sx in 0..SS {
-                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) / N as f32;
-                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) / N as f32;
+                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) / n as f32;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) / n as f32;
                     let c = tray_pixel(u, v, warm);
-                    acc[0] += c.0 as f32;
-                    acc[1] += c.1 as f32;
-                    acc[2] += c.2 as f32;
-                    acc[3] += c.3 as f32;
+                    let a = f32::from(c.3) / 255.0;
+                    acc[0] += f32::from(c.0) * a;
+                    acc[1] += f32::from(c.1) * a;
+                    acc[2] += f32::from(c.2) * a;
+                    acc[3] += a;
                 }
             }
-            let n = (SS * SS) as f32;
-            let i = (y * N + x) * 4;
-            color[i] = (acc[2] / n) as u8;     // B
-            color[i + 1] = (acc[1] / n) as u8; // G
-            color[i + 2] = (acc[0] / n) as u8; // R
-            color[i + 3] = (acc[3] / n) as u8; // A
+            let (r, g, b) = if acc[3] > 0.0 {
+                (acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3])
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+            let alpha = acc[3] / (SS * SS) as f32;
+            let i = (y * n + x) * 4;
+            color[i] = b as u8;     // B
+            color[i + 1] = g as u8; // G
+            color[i + 2] = r as u8; // R
+            color[i + 3] = (alpha * 255.0).round() as u8; // A
         }
     }
-    let mask = vec![0u8; N * N / 8];
-    let hbm_color = CreateBitmap(N as i32, N as i32, 1, 32, color.as_ptr().cast::<c_void>());
-    let hbm_mask = CreateBitmap(N as i32, N as i32, 1, 1, mask.as_ptr().cast::<c_void>());
+    // 1bpp AND mask：每行必须按 DWORD(4 字节) 对齐，全 0 表示不做遮罩
+    let row_bytes = ((n + 31) / 32) * 4;
+    let mask = vec![0u8; row_bytes * n];
+    let hbm_color = CreateBitmap(n as i32, n as i32, 1, 32, color.as_ptr().cast::<c_void>());
+    let hbm_mask = CreateBitmap(n as i32, n as i32, 1, 1, mask.as_ptr().cast::<c_void>());
     let info = ICONINFO {
         fIcon: 1,
         xHotspot: 0,
