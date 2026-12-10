@@ -1,0 +1,15 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Local icon previews and temporary screenshots
+icon_preview.png
+*_check.png
+*_check.bmp
+attached_zoom.png
