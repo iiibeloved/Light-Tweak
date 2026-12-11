@@ -317,6 +317,7 @@ extern "system" {
     pub fn SetWindowPos(hWnd: HWND, hWndInsertAfter: HWND, x: i32, y: i32, cx: i32, cy: i32, uFlags: u32) -> i32;
     pub fn SetWindowRgn(hWnd: HWND, hRgn: HRGN, bRedraw: i32) -> i32;
     pub fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> HRGN;
+    pub fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> HRGN;
     pub fn GetDC(hWnd: HWND) -> HDC;
     pub fn ReleaseDC(hWnd: HWND, hDC: HDC) -> i32;
     pub fn BeginPaint(hWnd: HWND, lpPaint: *mut PAINTSTRUCT) -> HDC;
@@ -380,6 +381,7 @@ extern "system" {
     pub fn Rectangle(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
     pub fn RoundRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> i32;
     pub fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+    pub fn Polygon(hdc: HDC, lpPoints: *const POINT, nCount: i32) -> i32;
     pub fn MoveToEx(hdc: HDC, x: i32, y: i32, lpPoint: *mut POINT) -> i32;
     pub fn LineTo(hdc: HDC, x: i32, y: i32) -> i32;
     pub fn SetTextColor(hdc: HDC, color: COLORREF) -> COLORREF;

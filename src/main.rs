@@ -263,13 +263,83 @@ unsafe fn text(hdc: HDC, s: &str, mut rc: RECT, font: HFONT, color: u32, align: 
     SelectObject(hdc, old_font);
 }
 
+unsafe fn polygon_fill(hdc: HDC, pts: &[POINT], color: u32) {
+    let br = CreateSolidBrush(color);
+    let old_br = SelectObject(hdc, br as HGDIOBJ);
+    let old_pen = SelectObject(hdc, GetStockObject(8)); // NULL_PEN：不画黑边框
+    Polygon(hdc, pts.as_ptr(), pts.len() as i32);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_br);
+    DeleteObject(br as HGDIOBJ);
+}
+
+unsafe fn ellipse_fill_flat(hdc: HDC, rc: RECT, color: u32) {
+    let br = CreateSolidBrush(color);
+    let old_br = SelectObject(hdc, br as HGDIOBJ);
+    let old_pen = SelectObject(hdc, GetStockObject(8));
+    Ellipse(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_br);
+    DeleteObject(br as HGDIOBJ);
+}
+
+/// 护眼状态图标：浅绿圆底 + 眼睛（上深绿 / 下亮绿）+ 绿瞳。
+/// 参考配色：底 #CDFDE5、上眼睑 #0C5438、下眼睑 #4CD080。
+unsafe fn draw_eye_icon(hdc: HDC, rc: RECT) {
+    let cx = (rc.left + rc.right) / 2;
+    let cy = (rc.top + rc.bottom) / 2;
+    let r = rc.w() * 42 / 100;
+    let pale = rgb(205, 253, 229);
+    let deep = rgb(12, 84, 56);
+    let bright = rgb(76, 208, 128);
+
+    // 圆形底：上半深绿、下半亮绿（各自由半圆弧 + 水平直径闭合）
+    const N: usize = 48;
+    let mut upper = Vec::with_capacity(N + 1);
+    let mut lower = Vec::with_capacity(N + 1);
+    for i in 0..=N {
+        let t = -1.0f32 + 2.0 * i as f32 / N as f32;
+        let x = cx + (r as f32 * t) as i32;
+        let dy = (r as f32 * (1.0 - t * t).max(0.0).sqrt()) as i32;
+        upper.push(POINT { x, y: cy - dy });
+        lower.push(POINT { x, y: cy + dy });
+    }
+    polygon_fill(hdc, &upper, deep);
+    polygon_fill(hdc, &lower, bright);
+
+    // 眼白：左右尖角的杏仁形透镜
+    let aw = (r as f32 * 0.80) as i32;
+    let ah = (r as f32 * 0.44) as i32;
+    let mut almond = Vec::with_capacity((N + 1) * 2);
+    for i in 0..=N {
+        let t = -1.0f32 + 2.0 * i as f32 / N as f32;
+        let x = cx + (aw as f32 * t) as i32;
+        let dy = (ah as f32 * (1.0 - t * t).max(0.0).sqrt()) as i32;
+        almond.push(POINT { x, y: cy - dy });
+    }
+    for i in (1..N).rev() {
+        let t = -1.0f32 + 2.0 * i as f32 / N as f32;
+        let x = cx + (aw as f32 * t) as i32;
+        let dy = (ah as f32 * (1.0 - t * t).max(0.0).sqrt()) as i32;
+        almond.push(POINT { x, y: cy + dy });
+    }
+    polygon_fill(hdc, &almond, pale);
+
+    // 瞳孔：深绿圆环 + 浅绿圆心
+    let pr = (r as f32 * 0.27) as i32;
+    ellipse_fill_flat(hdc, RECT::new(cx - pr, cy - pr, pr * 2, pr * 2), deep);
+    let ir = (r as f32 * 0.12) as i32;
+    ellipse_fill_flat(hdc, RECT::new(cx - ir, cy - ir, ir * 2, ir * 2), pale);
+}
+
 unsafe fn draw_sun_moon(hdc: HDC, rc: RECT, warm: bool, s: impl Fn(i32) -> i32) {
     let cx = (rc.left + rc.right) / 2;
     let cy = (rc.top + rc.bottom) / 2;
     let white = rgb(255, 255, 255);
     if warm {
+        // 护眼开启：绿色填充的月亮（月牙），与托盘图标的护眼绿一致
         let big = s(38);
-        ellipse_fill(hdc, RECT::new(cx - s(19), cy - s(19), big, big), white);
+        ellipse_fill(hdc, RECT::new(cx - s(19), cy - s(19), big, big), rgb(42, 158, 102));
         let cut = s(34);
         ellipse_fill(hdc, RECT::new(cx - s(1), cy - s(16), cut, cut), rgb(251, 146, 60));
     } else {
@@ -345,8 +415,15 @@ unsafe fn draw_all(app: &App, hdc: HDC) {
         round_border(hdc, l.hero, s(16), C_BORDER, s(1).max(1));
     }
     let icon_rc = RECT::new(l.hero.left + s(22), l.hero.top + s(25), s(56), s(56));
-    ellipse_fill(hdc, icon_rc, if app.enabled { rgb(251, 146, 60) } else { rgb(59, 130, 246) });
-    draw_sun_moon(hdc, icon_rc, app.enabled, &s);
+    if app.enabled {
+        // 护眼态：浅护眼绿圆底 + 绿色眼睛图标
+        ellipse_fill_flat(hdc, icon_rc, rgb(205, 253, 229));
+        draw_eye_icon(hdc, icon_rc);
+    } else {
+        // 正常态：蓝色圆底 + 白色太阳
+        ellipse_fill(hdc, icon_rc, rgb(59, 130, 246));
+        draw_sun_moon(hdc, icon_rc, false, &s);
+    }
 
     text(
         hdc,
